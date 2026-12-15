@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LSR Explorer – NWS Local Storm Reports</title>
+<meta name="claude:search" content="A tool for pulling National Weather Service local storm reports (LSRs) for a state and time period, collapsing repeat reports from the same place, then sorting, filtering and exporting them. Exports a CSV for graphics software and configurable plain text for stories or social posts. Also known as a storm report browser.">
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #fff; --ink: #1c2330; --muted: #5d6879; --line: #d9dde4;
+    --accent: #1f5fbf; --accent-ink: #fff; --warn: #a15c00; --ok: #17663a;
+    --hail: #2b7bb9; --wind: #7a4fb5; --tor: #c0392b; --flood: #1b8a6b; --other: #6b7280;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12161d; --panel:#1b212b; --ink:#e7ebf1; --muted:#9aa5b5; --line:#2e3644; --accent:#5b9bff; --accent-ink:#0b1220; --warn:#e0a24a; --ok:#59c58a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--line); display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  h1 { font-size: 18px; margin:0; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  main { max-width: 1400px; margin: 0 auto; padding: 16px 20px 60px; display:grid; gap:14px; }
+  section.card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px 16px; }
+  section.card h2 { font-size: 13px; margin:0 0 10px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  .row { display:flex; flex-wrap:wrap; gap:12px 16px; align-items:flex-end; }
+  label.f { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+  input, select, textarea, button { font: inherit; color: var(--ink); }
+  input[type=text], input[type=number], input[type=search], input[type=datetime-local], select, textarea {
+    background: var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; min-width: 0;
+  }
+  input[type=number] { width: 90px; }
+  button { background: var(--panel); border:1px solid var(--line); border-radius:6px; padding:7px 12px; cursor:pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight:600; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .seg { display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; border-right:1px solid var(--line); padding:6px 10px; background:var(--bg); }
+  .seg button:last-child { border-right:0; }
+  .seg button.on { background: var(--accent); color: var(--accent-ink); }
+  .status { font-size:13px; color: var(--muted); }
+  .status.err { color:#c0392b; font-weight:600; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); border-radius:999px; padding:3px 10px; cursor:pointer; user-select:none; background:var(--bg); font-size:12px; }
+  .chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
+  .chip input { display:none; }
+  .chip .n { color: var(--muted); }
+  .dot { width:9px; height:9px; border-radius:50%; display:inline-block; }
+  .tablewrap { overflow:auto; max-height: 70vh; border:1px solid var(--line); border-radius:6px; }
+  table { border-collapse: collapse; width:100%; font-size:13px; }
+  th, td { padding:6px 10px; text-align:left; border-bottom:1px solid var(--line); vertical-align: top; }
+  th { position:sticky; top:0; background:var(--panel); cursor:pointer; user-select:none; white-space:nowrap; z-index:1; }
+  th.sorted::after { content: " ▲"; font-size:10px; }
+  th.sorted.desc::after { content: " ▼"; }
+  td.num, th.num { text-align:right; }
+  td.remark { color: var(--muted); max-width: 520px; }
+  tr:hover td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  .exports { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+  @media (max-width: 900px) { .exports { grid-template-columns: 1fr; } }
+  textarea { width:100%; min-height: 180px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size:12.5px; }
+  .hint { font-size:12px; color:var(--muted); }
+  code { background: var(--bg); border:1px solid var(--line); border-radius:4px; padding:0 4px; font-size:12px; }
+  .check { display:flex; gap:6px; align-items:center; font-size:13px; }
+  .grow { flex:1; min-width: 180px; }
+  .hidden { display:none !important; }
+  .pill { font-size:11px; padding:1px 6px; border-radius:4px; border:1px solid var(--line); color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>LSR Explorer</h1>
+  <span class="sub">NWS Local Storm Reports · data via Iowa Environmental Mesonet archive</span>
+</header>
+
+<main>
+  <section class="card" id="query">
+    <h2>1 · Pull reports</h2>
+    <div class="row">
+      <label class="f">State
+        <select id="state"></select>
+      </label>
+      <label class="f">Time zone
+        <select id="tz"></select>
+      </label>
+      <div class="f">Period
+        <div class="seg" id="presets">
+          <button data-h="6">6h</button>
+          <button data-h="12">12h</button>
+          <button data-h="24" class="on">24h</button>
+          <button data-h="48">48h</button>
+          <button data-h="168">7d</button>
+          <button data-h="720">30d</button>
+          <button data-h="custom">Custom</button>
+        </div>
+      </div>
+      <label class="f custom hidden">Start
+        <input type="datetime-local" id="start">
+      </label>
+      <label class="f custom hidden">End
+        <input type="datetime-local" id="end">
+      </label>
+      <button class="primary" id="fetch">Get reports</button>
+      <span class="status" id="status"></span>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label class="check"><input type="checkbox" id="dedupe" checked>
+        Keep only the most recent report per place + county + event type</label>
+    </div>
+  </section>
+
+  <section class="card" id="filters">
+    <h2>2 · Filter &amp; sort</h2>
+    <div class="row">
+      <label class="f grow">Search location / remarks
+        <input type="search" id="q" placeholder="e.g. Columbus, tree, school">
+      </label>
+      <label class="f">County
+        <select id="county"><option value="">All counties</option></select>
+      </label>
+      <label class="f">NWS office
+        <select id="wfo"><option value="">All offices</option></select>
+      </label>
+      <label class="f">Min hail (in)
+        <input type="number" id="minHail" step="0.25" min="0" placeholder="any">
+      </label>
+      <label class="f">Min wind (mph)
+        <input type="number" id="minWind" step="1" min="0" placeholder="any">
+      </label>
+      <button id="reset">Reset filters</button>
+    </div>
+    <div style="margin-top:12px">
+      <div class="hint" style="margin-bottom:6px">Event types <button id="allTypes" style="padding:1px 8px;font-size:12px">all</button> <button id="noTypes" style="padding:1px 8px;font-size:12px">none</button></div>
+      <div class="chips" id="types"></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <label class="f">Sort by
+        <select id="sortKey">
+          <option value="time">Time</option>
+          <option value="mag">Magnitude</option>
+          <option value="type">Event type</option>
+          <option value="county">County</option>
+          <option value="loc">Location</option>
+        </select>
+      </label>
+      <label class="f">Direction
+        <select id="sortDir"><option value="desc">Newest / largest first</option><option value="asc">Oldest / smallest first</option></select>
+      </label>
+      <span class="hint">You can also click a column header.</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Reports <span class="pill" id="counts"></span></h2>
+    <div class="tablewrap">
+      <table id="tbl">
+        <thead><tr>
+          <th data-k="time">Time</th>
+          <th data-k="type">Event</th>
+          <th data-k="mag" class="num">Magnitude</th>
+          <th data-k="loc">Location</th>
+          <th data-k="county">County</th>
+          <th data-k="wfo">Office</th>
+          <th>Remarks</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3 · Export what's shown above</h2>
+    <div class="exports">
+      <div>
+        <h3 style="margin:0 0 8px;font-size:15px">CSV for Max</h3>
+        <div class="row">
+          <button class="primary" data-csv="simple">Download simple list</button>
+          <button class="primary" data-csv="nav">Download navigated (adds lat/lon)</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button data-copycsv="simple">Copy simple CSV</button>
+          <button data-copycsv="nav">Copy navigated CSV</button>
+          <label class="check"><input type="checkbox" id="csvTime" checked> Include time</label>
+        </div>
+        <p class="hint">Simple: Location, County, State, Event, Magnitude, Time. Navigated: adds Latitude, Longitude.
+        Magnitude is a plain number (inches or mph); the unit is in its own column.</p>
+        <textarea id="csvPreview" readonly placeholder="CSV preview"></textarea>
+      </div>
+      <div>
+        <h3 style="margin:0 0 8px;font-size:15px">Plain text for stories &amp; social</h3>
+        <label class="f">Line template
+          <input type="text" id="tpl" value="{location}, {county} County: {event} {mag} ({time} {tz})">
+        </label>
+        <div class="row" style="margin-top:8px">
+          <label class="f">Group by
+            <select id="group"><option value="">No grouping</option><option value="type">Event type</option><option value="county">County</option></select>
+          </label>
+          <label class="f">Line prefix
+            <select id="bullet"><option value="">None</option><option value="• ">• bullet</option><option value="- ">- dash</option></select>
+          </label>
+          <label class="f">Max lines
+            <input type="number" id="maxLines" min="1" placeholder="all">
+          </label>
+          <button class="primary" id="copyText">Copy text</button>
+        </div>
+        <p class="hint">Fields: <code>{location}</code> <code>{county}</code> <code>{state}</code> <code>{event}</code> <code>{mag}</code> <code>{value}</code> <code>{unit}</code>
+          <code>{time}</code> <code>{date}</code> <code>{tz}</code> <code>{office}</code> <code>{remarks}</code> <code>{lat}</code> <code>{lon}</code>.
+          Empty fields (like magnitude on a tornado) are tidied up automatically.</p>
+        <textarea id="textPreview" readonly placeholder="Text preview"></textarea>
+      </div>
+    </div>
+    <div class="status" id="exportStatus" style="margin-top:8px"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- reference data ---------- */
+const STATES = {AL:'Alabama',AK:'Alaska',AZ:'Arizona',AR:'Arkansas',CA:'California',CO:'Colorado',CT:'Connecticut',DE:'Delaware',DC:'District of Columbia',FL:'Florida',GA:'Georgia',HI:'Hawaii',ID:'Idaho',IL:'Illinois',IN:'Indiana',IA:'Iowa',KS:'Kansas',KY:'Kentucky',LA:'Louisiana',ME:'Maine',MD:'Maryland',MA:'Massachusetts',MI:'Michigan',MN:'Minnesota',MS:'Mississippi',MO:'Missouri',MT:'Montana',NE:'Nebraska',NV:'Nevada',NH:'New Hampshire',NJ:'New Jersey',NM:'New Mexico',NY:'New York',NC:'North Carolina',ND:'North Dakota',OH:'Ohio',OK:'Oklahoma',OR:'Oregon',PA:'Pennsylvania',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',TX:'Texas',UT:'Utah',VT:'Vermont',VA:'Virginia',WA:'Washington',WV:'West Virginia',WI:'Wisconsin',WY:'Wyoming',PR:'Puerto Rico'};
+const ET='America/New_York', CT='America/Chicago', MT='America/Denver', PT='America/Los_Angeles';
+const STATE_TZ = {AL:CT,AK:'America/Anchorage',AZ:'America/Phoenix',AR:CT,CA:PT,CO:MT,CT:ET,DE:ET,DC:ET,FL:ET,GA:ET,HI:'Pacific/Honolulu',ID:MT,IL:CT,IN:ET,IA:CT,KS:CT,KY:ET,LA:CT,ME:ET,MD:ET,MA:ET,MI:ET,MN:CT,MS:CT,MO:CT,MT:MT,NE:CT,NV:PT,NH:ET,NJ:ET,NM:MT,NY:ET,NC:ET,ND:CT,OH:ET,OK:CT,OR:PT,PA:ET,RI:ET,SC:ET,SD:CT,TN:CT,TX:CT,UT:MT,VT:ET,VA:ET,WA:PT,WV:ET,WI:CT,WY:MT,PR:'America/Puerto_Rico'};
+const TZS = [[ET,'Eastern'],[CT,'Central'],[MT,'Mountain'],['America/Phoenix','Arizona (no DST)'],[PT,'Pacific'],['America/Anchorage','Alaska'],['Pacific/Honolulu','Hawaii'],['UTC','UTC']];
+
+const TYPE_LABEL = {
+  'TORNADO':'Tornado','FUNNEL CLOUD':'Funnel cloud','WATERSPOUT':'Waterspout','LANDSPOUT':'Landspout',
+  'HAIL':'Hail','TSTM WND GST':'T-storm wind gust','TSTM WND DMG':'T-storm wind damage',
+  'NON-TSTM WND GST':'Non-t-storm wind gust','NON-TSTM WND DMG':'Non-t-storm wind damage',
+  'MARINE TSTM WIND':'Marine t-storm wind','FLASH FLOOD':'Flash flood','FLOOD':'Flood','COASTAL FLOOD':'Coastal flood',
+  'LIGHTNING':'Lightning','HEAVY RAIN':'Heavy rain','RAIN':'Rain','SNOW':'Snow','HEAVY SNOW':'Heavy snow','SLEET':'Sleet',
+  'FREEZING RAIN':'Freezing rain','ICE STORM':'Ice storm','DENSE FOG':'Dense fog','DUST STORM':'Dust storm','RIP CURRENTS':'Rip currents',
+  'WILDFIRE':'Wildfire','AVALANCHE':'Avalanche','STORM SURGE':'Storm surge','HIGH SUST WINDS':'High sustained winds'
+};
+const TYPE_COLOR = t =>
+  /TORNADO|FUNNEL|SPOUT/.test(t) ? 'var(--tor)' :
+  /HAIL/.test(t) ? 'var(--hail)' :
+  /WND|WIND/.test(t) ? 'var(--wind)' :
+  /FLOOD|RAIN/.test(t) ? 'var(--flood)' : 'var(--other)';
+const WIND_TYPES = /(^|\s)(TSTM WND GST|NON-TSTM WND GST|MARINE TSTM WIND|HIGH SUST WINDS|MARINE TSTM WIND GST)/;
+
+const $ = id => document.getElementById(id);
+const titleCase = s => s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+const typeLabel = t => TYPE_LABEL[t] || titleCase(t);
+
+/* ---------- state ---------- */
+let raw = [];            // all fetched, parsed
+let deduped = [];        // after dedupe step
+let view = [];           // after filters + sort
+let removedDupes = 0;
+let selectedTypes = new Set();
+let allTypes = [];
+let sort = { key:'time', dir:'desc' };
+let presetHours = 24;
+let reportTz = 'America/New_York';
+
+/* ---------- time zone helpers ---------- */
+const fmtCache = {};
+function dtf(tz, opts) {
+  const k = tz + JSON.stringify(opts);
+  return fmtCache[k] || (fmtCache[k] = new Intl.DateTimeFormat('en-US', { timeZone: tz, ...opts }));
+}
+function tzOffsetMs(utcMs, tz) {
+  const p = Object.fromEntries(dtf(tz, {hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric'})
+    .formatToParts(new Date(utcMs)).map(x => [x.type, x.value]));
+  return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - utcMs;
+}
+function zonedToUtc(str, tz) { // 'YYYY-MM-DDTHH:MM' wall time in tz -> epoch ms
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(str);
+  if (!m) return NaN;
+  const guess = Date.UTC(+m[1], +m[2]-1, +m[3], +m[4], +m[5]);
+  let t = guess - tzOffsetMs(guess, tz);
+  t = guess - tzOffsetMs(t, tz);
+  return t;
+}
+function utcToLocalInput(ms, tz) {
+  const p = Object.fromEntries(dtf(tz, {hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
+    .formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+const fmtDateTime = ms => dtf(reportTz, {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(ms);
+const fmtTime = ms => dtf(reportTz, {hour:'numeric',minute:'2-digit'}).format(ms);
+const fmtDate = ms => dtf(reportTz, {month:'short',day:'numeric'}).format(ms);
+const fmtTzName = ms => dtf(reportTz, {timeZoneName:'short'}).formatToParts(ms).find(p => p.type === 'timeZoneName').value;
+const fmtIso = ms => {
+  const s = utcToLocalInput(ms, reportTz).replace('T', ' ');
+  return s;
+};
+
+/* ---------- CSV parsing / writing ---------- */
+function parseCsv(text) {
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i+1] === '"') { f += '"'; i++; } else q = false; }
+      else f += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i+1] === '\n') i++;
+      row.push(f); f = ''; if (row.length > 1 || row[0] !== '') rows.push(row); row = [];
+    } else f += c;
+  }
+  if (f !== '' || row.length) { row.push(f); rows.push(row); }
+  return rows;
+}
+const csvCell = v => { v = v == null ? '' : String(v); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+const toCsv = (header, rows) => [header, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n');
+
+/* ---------- data fetch ---------- */
+function unitFor(r) {
+  if (r.mag == null) return '';
+  if (WIND_TYPES.test(r.typeText) || /WND|WIND/.test(r.typeText)) return 'mph';
+  return 'in';
+}
+function parseReports(text) {
+  const rows = parseCsv(text);
+  if (!rows.length) return [];
+  const h = rows[0].map(s => s.trim());
+  const ix = n => h.indexOf(n);
+  const I = Object.fromEntries(['VALID','LAT','LON','MAG','WFO','TYPETEXT','CITY','COUNTY','STATE','SOURCE','REMARK','QUALIFIER'].map(n => [n, ix(n)]));
+  if (I.VALID < 0) throw new Error('Unexpected response from the data service.');
+  const out = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const v = r[I.VALID];
+    if (!v || v.length < 12) continue;
+    const time = Date.UTC(+v.slice(0,4), +v.slice(4,6)-1, +v.slice(6,8), +v.slice(8,10), +v.slice(10,12));
+    const magRaw = r[I.MAG];
+    const mag = magRaw && magRaw !== 'None' && !isNaN(+magRaw) ? +magRaw : null;
+    const rep = {
+      time, lat: +r[I.LAT], lon: +r[I.LON], mag,
+      wfo: r[I.WFO], typeText: (r[I.TYPETEXT] || '').trim(),
+      loc: (r[I.CITY] || '').trim(), county: (r[I.COUNTY] || '').trim(), state: r[I.STATE],
+      source: r[I.SOURCE], remark: (r[I.REMARK] || '').trim(), qual: r[I.QUALIFIER]
+    };
+    rep.unit = unitFor(rep);
+    out.push(rep);
+  }
+  return out;
+}
+
+function dedupe(list) {
+  const best = new Map();
+  for (const r of list) {
+    const k = [r.loc.toLowerCase().replace(/\s+/g, ' '), r.county.toLowerCase(), r.state, r.typeText].join('|');
+    const cur = best.get(k);
+    if (!cur || r.time > cur.time) best.set(k, r);
+  }
+  return [...best.values()];
+}
+
+function setStatus(msg, err) { const s = $('status'); s.textContent = msg; s.className = 'status' + (err ? ' err' : ''); }
+
+async function getReports() {
+  const state = $('state').value;
+  syncTz();
+  let start, end;
+  if (presetHours === 'custom') {
+    start = zonedToUtc($('start').value, reportTz); end = zonedToUtc($('end').value, reportTz);
+    if (isNaN(start) || isNaN(end)) return setStatus('Pick a start and end time.', true);
+    if (end <= start) return setStatus('End must be after start.', true);
+  } else {
+    end = Date.now(); start = end - presetHours * 3600e3;
+  }
+  const iso = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
+  const url = `https://mesonet.agron.iastate.edu/cgi-bin/request/gis/lsr.py?state=${state}&sts=${iso(start)}&ets=${iso(end)}&fmt=csv`;
+  $('fetch').disabled = true; setStatus('Loading…');
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Data service returned ${res.status}.`);
+    raw = parseReports(await res.text());
+    setStatus(`Loaded ${raw.length.toLocaleString()} reports for ${STATES[state]}.`);
+    rebuild(true);
+  } catch (e) {
+    setStatus('Could not load reports: ' + e.message, true);
+  } finally { $('fetch').disabled = false; }
+}
+
+/* ---------- derive, filter, sort ---------- */
+function rebuild(resetFilters) {
+  deduped = $('dedupe').checked ? dedupe(raw) : raw.slice();
+  removedDupes = raw.length - deduped.length;
+  allTypes = [...new Set(deduped.map(r => r.typeText))].sort((a, b) => typeLabel(a).localeCompare(typeLabel(b)));
+  if (resetFilters) selectedTypes = new Set(allTypes);
+  else { // keep prior picks, but add types that are new
+    const prev = new Set(allTypes.filter(t => selectedTypes.has(t))); selectedTypes = prev.size ? prev : new Set(allTypes);
+  }
+  fillSelect('county', [...new Set(deduped.map(r => r.county))].sort(), 'All counties');
+  fillSelect('wfo', [...new Set(deduped.map(r => r.wfo))].sort(), 'All offices');
+  renderTypes();
+  applyView();
+}
+function fillSelect(id, vals, allLabel) {
+  const el = $(id), cur = el.value;
+  el.innerHTML = `<option value="">${allLabel}</option>` + vals.map(v => `<option>${esc(v)}</option>`).join('');
+  if (vals.includes(cur)) el.value = cur;
+}
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function renderTypes() {
+  const counts = {}; deduped.forEach(r => counts[r.typeText] = (counts[r.typeText] || 0) + 1);
+  $('types').innerHTML = allTypes.map(t =>
+    `<label class="chip ${selectedTypes.has(t) ? 'on' : ''}"><input type="checkbox" data-t="${esc(t)}" ${selectedTypes.has(t) ? 'checked' : ''}>
+      <span class="dot" style="background:${TYPE_COLOR(t)}"></span>${esc(typeLabel(t))} <span class="n">${counts[t]}</span></label>`).join('')
+    || '<span class="hint">No reports loaded yet.</span>';
+}
+
+const sortVal = {
+  time: r => r.time, mag: r => r.mag, type: r => typeLabel(r.typeText).toLowerCase(),
+  county: r => r.county.toLowerCase(), loc: r => r.loc.toLowerCase(), wfo: r => r.wfo
+};
+function applyView() {
+  const q = $('q').value.trim().toLowerCase(), county = $('county').value, wfo = $('wfo').value;
+  const minHail = parseFloat($('minHail').value), minWind = parseFloat($('minWind').value);
+  view = deduped.filter(r => {
+    if (!selectedTypes.has(r.typeText)) return false;
+    if (county && r.county !== county) return false;
+    if (wfo && r.wfo !== wfo) return false;
+    if (q && !(r.loc + ' ' + r.remark + ' ' + r.county).toLowerCase().includes(q)) return false;
+    if (!isNaN(minHail) && /HAIL/.test(r.typeText) && (r.mag == null || r.mag < minHail)) return false;
+    if (!isNaN(minWind) && r.unit === 'mph' && (r.mag == null || r.mag < minWind)) return false;
+    return true;
+  });
+  const f = sortVal[sort.key], d = sort.dir === 'asc' ? 1 : -1;
+  view.sort((a, b) => {
+    const x = f(a), y = f(b);
+    if (x == null && y == null) return b.time - a.time;
+    if (x == null) return 1; if (y == null) return -1;   // empties always last
+    return (x < y ? -1 : x > y ? 1 : b.time - a.time) * d;
+  });
+  renderTable(); renderExports();
+}
+
+function magText(r) {
+  if (r.mag == null) return '';
+  const n = +r.mag.toFixed(2);
+  return r.unit === 'mph' ? `${n} mph` : r.unit === 'in' ? `${n} in` : String(n);
+}
+function renderTable() {
+  $('counts').textContent = `${view.length.toLocaleString()} shown · ${deduped.length.toLocaleString()} unique places`
+    + (removedDupes ? ` · ${removedDupes.toLocaleString()} older repeats removed` : '');
+  $('tbl').tBodies[0].innerHTML = view.length ? view.map(r =>
+    `<tr><td>${fmtDateTime(r.time)}</td>
+      <td><span class="dot" style="background:${TYPE_COLOR(r.typeText)}"></span> ${esc(typeLabel(r.typeText))}</td>
+      <td class="num">${esc(magText(r))}</td><td>${esc(r.loc)}</td><td>${esc(r.county)}</td><td>${esc(r.wfo)}</td>
+      <td class="remark">${esc(r.remark)}</td></tr>`).join('')
+    : `<tr><td colspan="7" class="hint">${raw.length ? 'No reports match these filters.' : 'Pick a state and period, then press “Get reports”.'}</td></tr>`;
+  document.querySelectorAll('#tbl th[data-k]').forEach(th => {
+    th.classList.toggle('sorted', th.dataset.k === sort.key);
+    th.classList.toggle('desc', th.dataset.k === sort.key && sort.dir === 'desc');
+  });
+  $('sortKey').value = sortVal[sort.key] && [...$('sortKey').options].some(o => o.value === sort.key) ? sort.key : $('sortKey').value;
+  $('sortDir').value = sort.dir;
+}
+
+/* ---------- exports ---------- */
+function csvFor(mode) {
+  const withTime = $('csvTime').checked;
+  const head = ['Location', 'County', 'State', 'Event', 'Magnitude', 'Unit'];
+  if (withTime) head.push('Time');
+  if (mode === 'nav') head.push('Latitude', 'Longitude');
+  const rows = view.map(r => {
+    const row = [r.loc, r.county, r.state, typeLabel(r.typeText), r.mag == null ? '' : +r.mag.toFixed(2), r.unit];
+    if (withTime) row.push(fmtIso(r.time));
+    if (mode === 'nav') row.push(r.lat, r.lon);
+    return row;
+  });
+  return toCsv(head, rows);
+}
+function fieldsFor(r) {
+  return {
+    location: r.loc, county: r.county, state: r.state, event: typeLabel(r.typeText),
+    mag: magText(r), value: r.mag == null ? '' : String(+r.mag.toFixed(2)), unit: r.unit,
+    time: fmtTime(r.time), date: fmtDate(r.time), tz: fmtTzName(r.time), office: r.wfo,
+    remarks: r.remark, lat: r.lat, lon: r.lon
+  };
+}
+function tidy(s) {
+  return s.replace(/\(\s*\)/g, '').replace(/\s+([,.;:)])/g, '$1').replace(/\(\s+/g, '(')
+    .replace(/[ \t]{2,}/g, ' ').replace(/[\s,;:–-]+$/, '').trim();
+}
+function textExport() {
+  const tpl = $('tpl').value, bullet = $('bullet').value, grp = $('group').value;
+  const max = parseInt($('maxLines').value, 10);
+  let list = isNaN(max) ? view : view.slice(0, max);
+  const line = r => bullet + tidy(tpl.replace(/\{(\w+)\}/g, (m, k) => { const f = fieldsFor(r); return k in f ? f[k] : m; }));
+  if (!grp) return list.map(line).join('\n');
+  const groups = new Map();
+  list.forEach(r => { const g = grp === 'type' ? typeLabel(r.typeText) : r.county + ' County'; (groups.get(g) || groups.set(g, []).get(g)).push(r); });
+  return [...groups].map(([g, rs]) => g.toUpperCase() + '\n' + rs.map(line).join('\n')).join('\n\n');
+}
+function renderExports() {
+  $('csvPreview').value = view.length ? csvFor('simple') : '';
+  $('textPreview').value = view.length ? textExport() : '';
+}
+async function copy(text, what) {
+  const note = $('exportStatus');
+  try { await navigator.clipboard.writeText(text); note.textContent = `Copied ${what}.`; }
+  catch { const ta = $('textPreview'); ta.value = text; ta.select(); note.textContent = 'Copy was blocked by the browser. The text is selected below: press Ctrl/Cmd+C.'; }
+}
+function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ---------- wiring ---------- */
+function init() {
+  $('state').innerHTML = Object.entries(STATES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+  $('tz').innerHTML = `<option value="">Auto (state's zone)</option>` + TZS.map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem('lsr-prefs') || '{}'); } catch {}
+  $('state').value = STATES[saved.state] ? saved.state : 'OH';
+  if (saved.tpl) $('tpl').value = saved.tpl;
+  syncTz();
+
+  $('state').onchange = () => { syncTz(); savePrefs(); };
+  $('tz').onchange = () => { syncTz(); if (raw.length) { rebuildTz(); } };
+  $('presets').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    document.querySelectorAll('#presets button').forEach(x => x.classList.toggle('on', x === b));
+    presetHours = b.dataset.h === 'custom' ? 'custom' : +b.dataset.h;
+    document.querySelectorAll('.custom').forEach(el => el.classList.toggle('hidden', presetHours !== 'custom'));
+    if (presetHours === 'custom' && !$('end').value) {
+      $('end').value = utcToLocalInput(Date.now(), reportTz);
+      $('start').value = utcToLocalInput(Date.now() - 24 * 3600e3, reportTz);
+    }
+  };
+  $('fetch').onclick = getReports;
+  $('dedupe').onchange = () => rebuild(false);
+
+  ['q','county','wfo','minHail','minWind'].forEach(id => $(id).addEventListener('input', applyView));
+  $('reset').onclick = () => {
+    ['q','county','wfo','minHail','minWind'].forEach(id => $(id).value = '');
+    selectedTypes = new Set(allTypes); renderTypes(); applyView();
+  };
+  $('types').onchange = e => {
+    const t = e.target.dataset.t; if (t == null) return;
+    e.target.checked ? selectedTypes.add(t) : selectedTypes.delete(t);
+    e.target.closest('.chip').classList.toggle('on', e.target.checked); applyView();
+  };
+  $('allTypes').onclick = () => { selectedTypes = new Set(allTypes); renderTypes(); applyView(); };
+  $('noTypes').onclick = () => { selectedTypes = new Set(); renderTypes(); applyView(); };
+
+  $('sortKey').onchange = () => { sort.key = $('sortKey').value; applyView(); };
+  $('sortDir').onchange = () => { sort.dir = $('sortDir').value; applyView(); };
+  $('tbl').tHead.onclick = e => {
+    const th = e.target.closest('th[data-k]'); if (!th) return;
+    const k = th.dataset.k;
+    sort = { key: k, dir: sort.key === k ? (sort.dir === 'asc' ? 'desc' : 'asc') : (k === 'time' || k === 'mag' ? 'desc' : 'asc') };
+    applyView();
+  };
+
+  document.querySelectorAll('[data-csv]').forEach(b => b.onclick = () => {
+    if (!view.length) return $('exportStatus').textContent = 'Nothing to export yet.';
+    const stamp = new Date().toISOString().slice(0, 10);
+    download(`lsr_${$('state').value}_${b.dataset.csv === 'nav' ? 'navigated' : 'simple'}_${stamp}.csv`, csvFor(b.dataset.csv));
+    $('exportStatus').textContent = `Downloaded ${view.length} rows.`;
+  });
+  document.querySelectorAll('[data-copycsv]').forEach(b => b.onclick = () => {
+    if (!view.length) return $('exportStatus').textContent = 'Nothing to copy yet.';
+    $('csvPreview').value = csvFor(b.dataset.copycsv);
+    copy(csvFor(b.dataset.copycsv), `${b.dataset.copycsv === 'nav' ? 'navigated' : 'simple'} CSV (${view.length} rows)`);
+  });
+  $('csvTime').onchange = renderExports;
+  ['tpl','group','bullet','maxLines'].forEach(id => $(id).addEventListener('input', () => { renderExports(); savePrefs(); }));
+  $('copyText').onclick = () => view.length ? copy(textExport(), `text (${Math.min(view.length, parseInt($('maxLines').value, 10) || view.length)} lines)`) : $('exportStatus').textContent = 'Nothing to copy yet.';
+  renderTable();
+}
+function syncTz() { reportTz = $('tz').value || STATE_TZ[$('state').value] || 'America/New_York'; }
+function rebuildTz() { reportTz = $('tz').value || STATE_TZ[$('state').value] || reportTz; applyView(); }
+function savePrefs() { try { localStorage.setItem('lsr-prefs', JSON.stringify({ state: $('state').value, tpl: $('tpl').value })); } catch {} }
+
+init();
+})();
+</script>
+</body>
+</html>
