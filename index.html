@@ -280,10 +280,7 @@ const fmtDateTime = ms => dtf(reportTz, {month:'short',day:'numeric',hour:'numer
 const fmtTime = ms => dtf(reportTz, {hour:'numeric',minute:'2-digit'}).format(ms);
 const fmtDate = ms => dtf(reportTz, {month:'short',day:'numeric'}).format(ms);
 const fmtTzName = ms => dtf(reportTz, {timeZoneName:'short'}).formatToParts(ms).find(p => p.type === 'timeZoneName').value;
-const fmtIso = ms => {
-  const s = utcToLocalInput(ms, reportTz).replace('T', ' ');
-  return s;
-};
+const fmtIso = ms => dtf(reportTz, {year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true}).format(ms).replace(',', '');
 
 /* ---------- CSV parsing / writing ---------- */
 function parseCsv(text) {
